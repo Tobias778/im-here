@@ -2,7 +2,7 @@
 window.NOI_DUNG = {
   // true  = hiện dòng "Bản nháp" trong trình phát (đang dùng âm thanh tạm).
   // false = đã có giọng thật, ẩn dòng đó đi.
-  banNhap: false,
+  banNhap: true,
 
   // Mỗi nút có một tên và một danh sách file. Thêm bao nhiêu file cũng được.
   nut: [
