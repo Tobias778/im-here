@@ -7,29 +7,80 @@
   audio.preload = "auto";
   let group = 0, track = 0, wantPlay = false, shown = home, failed = false;
 
-  // Khối vẽ tay: mặt trước, cạnh trái và cạnh dưới có gạch chéo như bản phác thảo
-  const block = (w, h, sx, sy, step) => {
+  // Khối vẽ tay: mặt trước nối với đáy ở phía sau. Khi nhấn, mặt trước lùi về phía đáy
+  // và cả khối được vẽ lại, nên các cạnh luôn khớp nhau.
+  function makeBlock(button, w, h, sx, sy, step) {
+    const vx = 3 - sx, vy = sy - 2; // hướng từ mặt trước tới đáy
     let hatch = "";
-    for (let y = sy + 14; y < h - 4; y += step) hatch += `M3 ${y + 5}L${sx - 1} ${y - 9}`;
-    for (let x = sx + 4; x < w - 16; x += step * 1.25) hatch += `M${x} ${h - 4}L${x + 9} ${h - sy + 3}`;
-    return `<svg class="block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M${sx} 10L4 ${sy + 8}L2 ${h - 2}L${w - 9} ${h - 5}L${w - 3} ${h - sy - 5}Z"/><path class="hatch" d="${hatch}"/>
-      <path class="face" d="M${sx} 10Q${w * .45} 3 ${w - 2} 2Q${w - 6} ${h * .5} ${w - 4} ${h - sy - 3}Q${w * .5} ${h - sy - 4} ${sx + 1} ${h - sy + 1}Q${sx - 2} ${h * .5} ${sx} 10Z"/></svg>`;
-  };
+    for (let y = sy + 14; y < h - 4; y += step) hatch += `M3.5 ${y + 5}L${sx - 1} ${y - 9}`;
+    for (let x = sx + 4; x < w - sx - 10; x += step * 1.25) hatch += `M${x} ${h - 3}L${x + 9} ${h - sy + 2}`;
+    button.insertAdjacentHTML("afterbegin", `<svg class="block" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+      <path class="body"/><path class="hatch" d="${hatch}"/><path class="face"/></svg>`);
+    const body = button.querySelector(".body"), face = button.querySelector(".face"), label = button.querySelector(".on-face");
+    const draw = depth => {
+      const dx = vx * depth * .6, dy = vy * depth * .6;
+      const f = (x, y) => (x + dx).toFixed(1) + " " + (y + dy).toFixed(1);
+      body.setAttribute("d", `M${f(sx, 10)}L${sx + vx} ${10 + vy}L${sx + 1 + vx} ${h - sy + 1 + vy}L${w - 4 + vx} ${h - sy - 3 + vy}L${f(w - 4, h - sy - 3)}Z`);
+      face.setAttribute("d", `M${f(sx, 10)}Q${f(w * .45, 3)} ${f(w - 2, 2)}Q${f(w - 6, h * .5)} ${f(w - 4, h - sy - 3)}Q${f(w * .5, h - sy - 4)} ${f(sx + 1, h - sy + 1)}Q${f(sx - 2, h * .5)} ${f(sx, 10)}Z`);
+      label.style.transform = `translate(${dx / w * 100}%,${dy / h * 100}%)`;
+    };
+    let depth = 0, goal = 0, raf = 0, release;
+    const step1 = () => {
+      depth += Math.sign(goal - depth) * Math.min(.25, Math.abs(goal - depth));
+      draw(depth);
+      raf = depth === goal ? 0 : requestAnimationFrame(step1);
+    };
+    const go = g => { goal = g; if (!raf) raf = requestAnimationFrame(step1); };
+    const down = () => { clearTimeout(release); go(1); };
+    const up = () => { clearTimeout(release); release = setTimeout(go, 90, 0); };
+    button.addEventListener("pointerdown", down);
+    ["pointerup", "pointercancel", "pointerleave", "keyup", "blur"].forEach(k => button.addEventListener(k, up));
+    button.addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") down(); });
+    draw(0);
+  }
 
   nut.forEach((n, i) => {
     const b = document.createElement("button");
     b.className = "slab";
-    b.innerHTML = block(300, 90, 22, 13, 10) + '<span class="on-face"></span>';
-    b.lastChild.textContent = n.ten;
+    b.innerHTML = '<span class="on-face"></span>';
+    b.firstChild.textContent = n.ten;
+    makeBlock(b, 300, 90, 22, 13, 10);
     b.onclick = () => { location.hash = "nghe-" + (i + 1); };
     $(".choices").append(b);
   });
-  controls.querySelectorAll(".slab").forEach((b, i) => {
-    b.style.setProperty("--i", i);
-    b.insertAdjacentHTML("afterbegin", block(118, 100, 19, 13, 12) +
+  const slabs = [...controls.querySelectorAll(".slab")];
+  slabs.forEach(b => {
+    makeBlock(b, 118, 100, 19, 13, 12);
+    b.insertAdjacentHTML("afterbegin",
       '<svg class="trail" viewBox="0 0 150 60" preserveAspectRatio="none" aria-hidden="true"><path d="M8 6Q70 2 128 7M0 30Q80 25 148 31M10 54Q60 50 112 55"/></svg>');
   });
+
+  // Swoosh: ba nút lao từ phải sang trái, kéo theo vệt bút. Vẽ từng khung hình bằng
+  // JavaScript để chạy giống nhau trên Safari iPhone và các trình duyệt khác.
+  // Máy đang bật "Giảm chuyển động" thì chỉ trượt nhẹ một đoạn ngắn.
+  let swooshRaf = 0;
+  function swoosh(done) {
+    cancelAnimationFrame(swooshRaf);
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const far = calm ? 56 : innerWidth, wait = 200, gap = 120, long = calm ? 450 : 750;
+    let t0 = 0;
+    const frame = now => {
+      t0 = t0 || now;
+      let busy = false;
+      slabs.forEach((b, i) => {
+        const p = Math.min(1, Math.max(0, (now - t0 - wait - i * gap) / long)), q = p - 1;
+        const x = calm ? -q * -q * far : -(q * q * (2.1 * q + 1.1)) * far; // vượt qua một chút rồi dừng
+        b.style.transform = p < 1 ? `translate3d(${x.toFixed(1)}px,0,0)` : "";
+        b.style.opacity = calm && p < 1 ? p : "";
+        const tail = b.querySelector(".trail");
+        tail.style.opacity = calm || p === 1 ? 0 : Math.min(1, 2 * (1 - p));
+        tail.style.transform = `scaleX(${Math.max(.05, 1 - p)})`;
+        if (p < 1) busy = true;
+      });
+      if (busy) swooshRaf = requestAnimationFrame(frame); else done();
+    };
+    frame(performance.now());
+  }
 
   const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
   const say = text => { if (status.textContent !== text) status.textContent = text; };
@@ -95,16 +146,16 @@
     const from = shown;
     shown = to;
     clearTimeout(timer);
-    controls.classList.remove("swoosh");
     from.classList.add("out");
     timer = setTimeout(() => {
       from.hidden = true;
       to.hidden = false;
       to.classList.add("out");
-      if (to === player) controls.classList.add("swoosh");
+      // Chỉ chuyển focus khi nút đã đứng yên, nếu không Safari sẽ cuộn tới nút đang ở ngoài màn hình
+      if (to === player) swoosh(() => { if (!first && !player.contains(document.activeElement)) toggle.focus({ preventScroll: true }); });
+      else { cancelAnimationFrame(swooshRaf); if (!first) $(".choices").children[group].focus({ preventScroll: true }); }
       to.offsetWidth; // ép trình duyệt vẽ lại để hiệu ứng mờ dần chạy
       to.classList.remove("out");
-      if (!first) (to === player ? toggle : $(".choices").children[group]).focus({ preventScroll: true });
     }, first ? 0 : 350);
   }
   addEventListener("hashchange", () => route());
